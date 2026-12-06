@@ -99,11 +99,20 @@ jobs:
           SETTINGS_FILE="$FILE" python3 -c "import json,os; p=os.environ['SETTINGS_FILE']; d=json.load(open(p)); d['ServerURL']=os.environ['API_URL']; json.dump(d, open(p,'w'), indent=2)"
           echo "Patched $FILE ServerURL for this run's build only"
 
+      # The SDK is PINNED as well (same failure class as the workload pin below). This step used to
+      # delete global.json and take whatever SDK the image carried; on 2026-12-06 macos-26 shipped .NET
+      # SDK 11.0.100 and every run failed with NETSDK1147 (net10.0-ios under SDK 11 wants the
+      # mobile-librarybuilder-net10 workload). Install the exact SDK the source repo pins and keep
+      # global.json so `dotnet` selects it over the image's newer one.
+      - name: Install .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: src/global.json
+
       - name: Prepare SDK
         working-directory: src
         run: |
           set -e
-          rm -f global.json
           dotnet --version
           IOS_CSPROJ=$(grep -rl 'net.*-ios' --include=*.csproj . | grep -vi hello | head -n1)
           echo "Resolved project: $IOS_CSPROJ"
