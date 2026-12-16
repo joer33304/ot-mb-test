@@ -49,7 +49,11 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    # PBI 1741 (ITMS-90725): App Store Connect requires the iOS 27 SDK (Xcode 27+) for uploads from
+    # April 2027. Xcode 27 is NOT on the macos-26 image (Xcode 26.x only); GitHub ships it on its own
+    # GA arm64 label `xcode-27` (macOS 27, Xcode 27.0 / 27.1 default / 27.2). Three knobs move
+    # together: this label, the Xcode path in Publish, and deploy/ios/workload-rollback.json.
+    runs-on: xcode-27
     env:
       NUGET_PACKAGES: ${{ github.workspace }}/.nuget/packages
     steps:
@@ -105,7 +109,7 @@ jobs:
       # mobile-librarybuilder-net10 workload). Install the exact SDK the source repo pins and keep
       # global.json so `dotnet` selects it over the image's newer one.
       - name: Install .NET SDK
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           global-json-file: src/global.json
 
@@ -145,13 +149,11 @@ jobs:
             --configfile NuGet.Config
 
       # Bug 1069 — PINNED. Never a bare `dotnet workload install ios`: that takes the newest iOS
-      # workload manifest on NuGet, and on 2026-09-28 that became 27.0.10722, which requires
-      # Xcode 27 — not on the macos-26 image (it carries Xcode 26.0.1–26.6; Xcode 27 is a separate
-      # preview runner label). This very file built and uploaded on 2026-09-05 and failed on
-      # 2026-09-30 with nothing changed here. Microsoft's newest workload sets (10.401.1, 10.112.1)
-      # pin the 27.0 manifest too, so "latest workload set" breaks the same way. The pin lives in
+      # workload manifest on NuGet, and each manifest demands one exact Xcode — an unpinned install
+      # broke this unchanged file on 2026-09-30 when 27.0.10722 (Xcode 27) appeared. The pin lives in
       # the SOURCE repo (deploy/ios/workload-rollback.json) so it is reviewed with the code it
-      # builds and travels with the branch; it MUST agree with the Xcode path in the Publish step.
+      # builds and travels with the branch; it MUST agree with the Xcode path in the Publish step
+      # and with runs-on. PBI 1741: now 27.2.10029 (.NET 10, requires Xcode 27.2).
       # `--from-rollback-file` still parses on the .NET 10 SDK although `--help` no longer lists
       # it; the "will now use loose manifests" notice it prints is expected, not an error.
       - name: Install workload
@@ -243,9 +245,10 @@ jobs:
           cp profile.mobileprovision ~/Library/MobileDevice/"Provisioning Profiles"/"$UUID".mobileprovision
           echo "PROVISION_UUID=$UUID" >> "$GITHUB_ENV"
 
-      # Xcode 26.6 is what deploy/ios/workload-rollback.json (iOS manifest 26.5.x) requires; move the
-      # two together (Bug 1069). App Store Connect rejected an upload built against the 26.5 SDK.
-      # The Xcode path is the CANONICAL Xcode_26.6.app, never the Xcode_26.6.0.app symlink alias:
+      # Xcode 27.2 is what deploy/ios/workload-rollback.json (iOS manifest 27.2.10029) requires; move
+      # the two together (Bug 1069, PBI 1741). App Store Connect requires the iOS 27 SDK from April 2027
+      # (ITMS-90725) and has rejected uploads built against an older SDK before.
+      # The Xcode path is the CANONICAL Xcode_27.2.app, never the Xcode_27.2.0.app symlink alias:
       # xcodebuild's SDK resolution keys off the real path and fails intermittently through the
       # alias. The actool check is deliberately in the SAME step as the publish, with no gap — an
       # earlier standalone check was observed to pass and then fail minutes later at publish time.
@@ -253,12 +256,12 @@ jobs:
         working-directory: src
         run: |
           set -e
-          TARGET="/Applications/Xcode_26.6.app"
+          TARGET="/Applications/Xcode_27.2.app"
           DEV="$TARGET/Contents/Developer"
           SDK="$DEV/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
           sudo xcode-select -s "$DEV"
           if ! xcodebuild -sdk "$SDK" -find actool >/dev/null 2>&1; then
-            echo "::error::actool still unresolvable for Xcode 26.6 right before publish."
+            echo "::error::actool still unresolvable for Xcode 27.2 right before publish."
             xcodebuild -sdk "$SDK" -find actool
             exit 1
           fi
